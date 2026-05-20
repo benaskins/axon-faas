@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"io"
+	"net/http"
 	"strings"
 	"testing"
 
@@ -183,6 +184,76 @@ func TestEventToRequest_ContextPropagated(t *testing.T) {
 	}
 	if got, _ := req.Context().Value(ctxKey("trace")).(string); got != "abc" {
 		t.Errorf("ctx value = %q", got)
+	}
+}
+
+func TestMount_DispatchesToHandler(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/hello", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(200)
+		w.Write([]byte(`{"greeting":"hello"}`))
+	})
+
+	handler := Mount(mux)
+	resp, err := handler(context.Background(), events.LambdaFunctionURLRequest{
+		RawPath: "/api/hello",
+		RequestContext: events.LambdaFunctionURLRequestContext{
+			HTTP: events.LambdaFunctionURLRequestContextHTTPDescription{Method: "GET", Path: "/api/hello"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("Mount handler: %v", err)
+	}
+	if resp.StatusCode != 200 {
+		t.Errorf("StatusCode = %d", resp.StatusCode)
+	}
+	if resp.Body != `{"greeting":"hello"}` {
+		t.Errorf("Body = %q", resp.Body)
+	}
+	if resp.Headers["Content-Type"] != "application/json" {
+		t.Errorf("Content-Type = %q", resp.Headers["Content-Type"])
+	}
+}
+
+func TestMount_404FromMux(t *testing.T) {
+	mux := http.NewServeMux()
+	handler := Mount(mux)
+
+	resp, err := handler(context.Background(), events.LambdaFunctionURLRequest{
+		RawPath: "/missing",
+		RequestContext: events.LambdaFunctionURLRequestContext{
+			HTTP: events.LambdaFunctionURLRequestContextHTTPDescription{Method: "GET", Path: "/missing"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("Mount handler: %v", err)
+	}
+	if resp.StatusCode != 404 {
+		t.Errorf("StatusCode = %d, want 404", resp.StatusCode)
+	}
+}
+
+func TestMount_PassesBodyToHandler(t *testing.T) {
+	var seen string
+	handler := Mount(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		seen = string(b)
+		w.WriteHeader(204)
+	}))
+
+	_, err := handler(context.Background(), events.LambdaFunctionURLRequest{
+		RawPath: "/echo",
+		Body:    `{"data":42}`,
+		RequestContext: events.LambdaFunctionURLRequestContext{
+			HTTP: events.LambdaFunctionURLRequestContextHTTPDescription{Method: "POST", Path: "/echo"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("Mount handler: %v", err)
+	}
+	if seen != `{"data":42}` {
+		t.Errorf("body seen by handler = %q", seen)
 	}
 }
 

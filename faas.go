@@ -12,6 +12,20 @@ import (
 	"github.com/aws/aws-lambda-go/events"
 )
 
+// Mount adapts an http.Handler to a Lambda Function URL handler. The returned
+// function can be passed directly to lambda.Start.
+func Mount(handler http.Handler) func(context.Context, events.LambdaFunctionURLRequest) (events.LambdaFunctionURLResponse, error) {
+	return func(ctx context.Context, ev events.LambdaFunctionURLRequest) (events.LambdaFunctionURLResponse, error) {
+		req, err := eventToRequest(ctx, ev)
+		if err != nil {
+			return events.LambdaFunctionURLResponse{StatusCode: http.StatusBadRequest, Body: err.Error()}, nil
+		}
+		rw := newResponseWriter()
+		handler.ServeHTTP(rw, req)
+		return captureToResponse(rw), nil
+	}
+}
+
 // eventToRequest translates a Lambda Function URL invocation event into an
 // *http.Request suitable for dispatch to a standard http.Handler.
 func eventToRequest(ctx context.Context, ev events.LambdaFunctionURLRequest) (*http.Request, error) {
