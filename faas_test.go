@@ -186,6 +186,101 @@ func TestEventToRequest_ContextPropagated(t *testing.T) {
 	}
 }
 
+func TestResponseCapture_Default200(t *testing.T) {
+	rw := newResponseWriter()
+	rw.Write([]byte("hello"))
+
+	resp := captureToResponse(rw)
+	if resp.StatusCode != 200 {
+		t.Errorf("StatusCode = %d, want 200", resp.StatusCode)
+	}
+	if resp.Body != "hello" {
+		t.Errorf("Body = %q, want hello", resp.Body)
+	}
+	if resp.IsBase64Encoded {
+		t.Error("text body should not be base64-encoded")
+	}
+}
+
+func TestResponseCapture_ExplicitStatus(t *testing.T) {
+	rw := newResponseWriter()
+	rw.WriteHeader(404)
+	rw.Write([]byte("not found"))
+
+	resp := captureToResponse(rw)
+	if resp.StatusCode != 404 {
+		t.Errorf("StatusCode = %d, want 404", resp.StatusCode)
+	}
+	if resp.Body != "not found" {
+		t.Errorf("Body = %q", resp.Body)
+	}
+}
+
+func TestResponseCapture_Headers(t *testing.T) {
+	rw := newResponseWriter()
+	rw.Header().Set("Content-Type", "application/json")
+	rw.Header().Set("X-Request-ID", "req-42")
+	rw.Write([]byte(`{"ok":true}`))
+
+	resp := captureToResponse(rw)
+	if resp.Headers["Content-Type"] != "application/json" {
+		t.Errorf("Content-Type = %q", resp.Headers["Content-Type"])
+	}
+	if resp.Headers["X-Request-Id"] != "req-42" {
+		t.Errorf("X-Request-Id = %q", resp.Headers["X-Request-Id"])
+	}
+}
+
+func TestResponseCapture_SetCookieToCookies(t *testing.T) {
+	rw := newResponseWriter()
+	rw.Header().Add("Set-Cookie", "session=abc; Path=/; HttpOnly")
+	rw.Header().Add("Set-Cookie", "theme=dark; Path=/")
+	rw.Write(nil)
+
+	resp := captureToResponse(rw)
+	if len(resp.Cookies) != 2 {
+		t.Fatalf("Cookies = %v, want 2", resp.Cookies)
+	}
+	if !strings.Contains(resp.Cookies[0], "session=abc") {
+		t.Errorf("cookies[0] = %q", resp.Cookies[0])
+	}
+	if _, ok := resp.Headers["Set-Cookie"]; ok {
+		t.Error("Set-Cookie should be moved to Cookies, not duplicated in Headers")
+	}
+}
+
+func TestResponseCapture_BinaryContent(t *testing.T) {
+	rw := newResponseWriter()
+	rw.Header().Set("Content-Type", "image/png")
+	raw := []byte{0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a}
+	rw.Write(raw)
+
+	resp := captureToResponse(rw)
+	if !resp.IsBase64Encoded {
+		t.Error("binary content should be base64-encoded")
+	}
+	decoded, err := base64.StdEncoding.DecodeString(resp.Body)
+	if err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if string(decoded) != string(raw) {
+		t.Errorf("decoded bytes = %v, want %v", decoded, raw)
+	}
+}
+
+func TestResponseCapture_EmptyBody(t *testing.T) {
+	rw := newResponseWriter()
+	rw.WriteHeader(204)
+
+	resp := captureToResponse(rw)
+	if resp.StatusCode != 204 {
+		t.Errorf("StatusCode = %d", resp.StatusCode)
+	}
+	if resp.Body != "" {
+		t.Errorf("Body = %q, want empty", resp.Body)
+	}
+}
+
 func TestEventToRequest_RemoteAddr(t *testing.T) {
 	ev := events.LambdaFunctionURLRequest{
 		RawPath: "/",
