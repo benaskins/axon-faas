@@ -187,6 +187,48 @@ func TestEventToRequest_ContextPropagated(t *testing.T) {
 	}
 }
 
+func TestMount_WithStripBasePath(t *testing.T) {
+	var seenPath string
+	handler := Mount(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seenPath = r.URL.Path
+		w.WriteHeader(200)
+	}), WithStripBasePath("/api/v1"))
+
+	_, err := handler(context.Background(), events.LambdaFunctionURLRequest{
+		RawPath: "/api/v1/hello",
+		RequestContext: events.LambdaFunctionURLRequestContext{
+			HTTP: events.LambdaFunctionURLRequestContextHTTPDescription{Method: "GET", Path: "/api/v1/hello"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("Mount handler: %v", err)
+	}
+	if seenPath != "/hello" {
+		t.Errorf("path seen by handler = %q, want /hello", seenPath)
+	}
+}
+
+func TestMount_WithStripBasePath_NonMatching(t *testing.T) {
+	var seenPath string
+	handler := Mount(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seenPath = r.URL.Path
+		w.WriteHeader(200)
+	}), WithStripBasePath("/api/v1"))
+
+	_, err := handler(context.Background(), events.LambdaFunctionURLRequest{
+		RawPath: "/other/path",
+		RequestContext: events.LambdaFunctionURLRequestContext{
+			HTTP: events.LambdaFunctionURLRequestContextHTTPDescription{Method: "GET", Path: "/other/path"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("Mount handler: %v", err)
+	}
+	if seenPath != "/other/path" {
+		t.Errorf("path seen by handler = %q, want unchanged /other/path", seenPath)
+	}
+}
+
 func TestMount_DispatchesToHandler(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/hello", func(w http.ResponseWriter, r *http.Request) {

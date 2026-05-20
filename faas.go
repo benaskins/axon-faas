@@ -12,13 +12,39 @@ import (
 	"github.com/aws/aws-lambda-go/events"
 )
 
+// Option configures Mount.
+type Option func(*config)
+
+type config struct {
+	stripBasePath string
+}
+
+// WithStripBasePath removes the given prefix from the request path before
+// dispatching to the handler. Useful when the Function URL sits behind a
+// path-routed proxy or stage prefix.
+func WithStripBasePath(prefix string) Option {
+	return func(c *config) {
+		c.stripBasePath = prefix
+	}
+}
+
 // Mount adapts an http.Handler to a Lambda Function URL handler. The returned
 // function can be passed directly to lambda.Start.
-func Mount(handler http.Handler) func(context.Context, events.LambdaFunctionURLRequest) (events.LambdaFunctionURLResponse, error) {
+func Mount(handler http.Handler, opts ...Option) func(context.Context, events.LambdaFunctionURLRequest) (events.LambdaFunctionURLResponse, error) {
+	cfg := &config{}
+	for _, opt := range opts {
+		opt(cfg)
+	}
 	return func(ctx context.Context, ev events.LambdaFunctionURLRequest) (events.LambdaFunctionURLResponse, error) {
 		req, err := eventToRequest(ctx, ev)
 		if err != nil {
 			return events.LambdaFunctionURLResponse{StatusCode: http.StatusBadRequest, Body: err.Error()}, nil
+		}
+		if cfg.stripBasePath != "" && strings.HasPrefix(req.URL.Path, cfg.stripBasePath) {
+			req.URL.Path = strings.TrimPrefix(req.URL.Path, cfg.stripBasePath)
+			if req.URL.Path == "" {
+				req.URL.Path = "/"
+			}
 		}
 		rw := newResponseWriter()
 		handler.ServeHTTP(rw, req)
